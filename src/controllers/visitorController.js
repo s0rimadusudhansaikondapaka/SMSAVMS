@@ -1317,8 +1317,9 @@ async function getPublicHostInfo(req, res) {
   try {
     // Check if token or altered token (starts with 'inv' or contains 'inv_')
     if (typeof host_id === 'string' && (host_id.startsWith('inv') || host_id.includes('inv_'))) {
-      const UUID_REGEX = /^inv_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-      if (!UUID_REGEX.test(host_id)) {
+      const cleanToken = host_id.trim().replace(/\/+$/, '');
+      const TOKEN_REGEX = /^inv_[a-zA-Z0-9_-]{6,64}$/i;
+      if (!TOKEN_REGEX.test(cleanToken)) {
         return res.status(400).json({
           success: false,
           is_valid: false,
@@ -1331,7 +1332,7 @@ async function getPublicHostInfo(req, res) {
          FROM invite_tokens it 
          JOIN users u ON it.host_id = u.id 
          WHERE it.token = $1`,
-        [host_id]
+        [cleanToken]
       );
       if (tokenRes.rows.length === 0) {
         return res.status(404).json({
@@ -1411,12 +1412,9 @@ async function createPublicVisitorRegistration(req, res) {
     return res.status(400).json({ success: false, message: 'Host ID/GUID, Full Name, and Phone are required.' });
   }
 
-  // Issue #43: Photo and ID proof document attachment mandatory for guest self-registration
+  // Issue #80: ID proof document attachment is OPTIONAL for all registrations. Visitor photo is recommended.
   if (!photo_url) {
-    return res.status(400).json({ success: false, message: 'Visitor face photo is mandatory. Please capture or upload your photo before submitting.' });
-  }
-  if (!id_card_image_url) {
-    return res.status(400).json({ success: false, message: 'ID Proof Document/Photo is mandatory. Please upload or capture your ID document proof.' });
+    return res.status(400).json({ success: false, message: 'Visitor face photo is required. Please capture or upload your photo before submitting.' });
   }
 
   try {
@@ -1424,15 +1422,16 @@ async function createPublicVisitorRegistration(req, res) {
     let hostUser = null;
 
     if (activeToken) {
-      const UUID_REGEX = /^inv_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-      if (!UUID_REGEX.test(activeToken)) {
+      const cleanActiveToken = String(activeToken).trim().replace(/\/+$/, '');
+      const TOKEN_REGEX = /^inv_[a-zA-Z0-9_-]{6,64}$/i;
+      if (!TOKEN_REGEX.test(cleanActiveToken)) {
         return res.status(400).json({
           success: false,
           message: 'Invalid invitation token format. Altered or malformed links cannot be submitted.'
         });
       }
 
-      const checkTok = await db.query('SELECT * FROM invite_tokens WHERE token = $1', [activeToken]);
+      const checkTok = await db.query('SELECT * FROM invite_tokens WHERE token = $1', [cleanActiveToken]);
       if (checkTok.rows.length === 0) {
         return res.status(404).json({
           success: false,

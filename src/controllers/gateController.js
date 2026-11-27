@@ -216,10 +216,23 @@ async function verifyGatePass(req, res) {
   if (cleanQuery.includes('pass=')) {
     const match = cleanQuery.match(/pass=([A-Za-z0-9_-]+)/);
     if (match) cleanQuery = match[1];
+  } else if (cleanQuery.includes('code=')) {
+    const match = cleanQuery.match(/code=([A-Za-z0-9_-]+)/);
+    if (match) cleanQuery = match[1];
+  } else if (cleanQuery.includes('passCode=')) {
+    const match = cleanQuery.match(/passCode=([A-Za-z0-9_-]+)/);
+    if (match) cleanQuery = match[1];
   } else if (cleanQuery.includes('/pass/')) {
     const match = cleanQuery.match(/\/pass\/([A-Za-z0-9_-]+)/);
     if (match) cleanQuery = match[1];
+  } else if (cleanQuery.includes('/pass-details/')) {
+    const match = cleanQuery.match(/\/pass-details\/([A-Za-z0-9_-]+)/);
+    if (match) cleanQuery = match[1];
   }
+
+  // Issue #79: Strip any query params or trailing slashes
+  cleanQuery = cleanQuery.split('?')[0].split('#')[0].replace(/\/+$/, '').trim();
+  const passWithPrefix = /^\d{6}$/.test(cleanQuery) ? `PASS-${cleanQuery}` : cleanQuery;
 
   try {
     // Allows searching by Passcode, Phone Number, Vehicle No, Visitor Name, or Registration ID
@@ -240,6 +253,7 @@ async function verifyGatePass(req, res) {
         LEFT JOIN registration_vehicles rv ON rv.registration_id = r.id
         WHERE LOWER(r.pass_code) = LOWER($1) 
            OR LOWER(r.pass_code) = LOWER('PASS-' || $1)
+           OR LOWER(r.pass_code) = LOWER($2)
            OR r.pass_code ILIKE '%' || $1 || '%'
            OR LOWER(COALESCE(r.guid, '')) = LOWER($1) 
            OR LOWER(COALESCE(v.vehicle_no, '')) ILIKE '%' || $1 || '%' 
@@ -252,7 +266,7 @@ async function verifyGatePass(req, res) {
       ) sub
       ORDER BY 
         CASE 
-          WHEN LOWER(sub.pass_code) = LOWER($1) OR LOWER(sub.pass_code) = LOWER('PASS-' || $1) THEN 1
+          WHEN LOWER(sub.pass_code) = LOWER($1) OR LOWER(sub.pass_code) = LOWER('PASS-' || $1) OR LOWER(sub.pass_code) = LOWER($2) THEN 1
           WHEN CAST(sub.id AS TEXT) = $1 THEN 2
           WHEN sub.visitor_phone = $1 THEN 3
           WHEN LOWER(sub.visitor_name) = LOWER($1) THEN 4
@@ -261,7 +275,7 @@ async function verifyGatePass(req, res) {
         END,
         sub.id DESC
       LIMIT 25`,
-      [cleanQuery]
+      [cleanQuery, passWithPrefix]
     );
 
     if (result.rows.length === 0) {
@@ -641,10 +655,14 @@ async function processGateMovement(req, res) {
 async function getVisitorsInsideCampus(req, res) {
   try {
     const result = await db.query(
-      `SELECT r.*, v.full_name as visitor_name, v.phone as visitor_phone, v.photo_url, v.id_card_image_url, v.id_type, v.id_number, v.id_card_number, v.visitor_category, u.name as host_name 
+      `SELECT r.*, 
+              v.full_name as visitor_name, v.phone as visitor_phone, v.email as visitor_email, v.gender as visitor_gender,
+              v.photo_url, v.id_card_image_url, v.id_type, v.id_number, v.id_card_number, v.visitor_category, 
+              u.name as host_name, u.phone as host_phone, u.flat_info as host_flat_info, d.name as department
        FROM registrations r 
        JOIN visitors v ON r.visitor_id = v.id 
        LEFT JOIN users u ON r.host_id = u.id 
+       LEFT JOIN departments d ON u.department_id = d.id
        WHERE (r.status = 'INSIDE_CAMPUS' OR r.presence_status = 'currently_inside') 
        ORDER BY r.created_at DESC`
     );

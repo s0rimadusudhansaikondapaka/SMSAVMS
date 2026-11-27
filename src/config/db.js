@@ -110,7 +110,15 @@ async function initDb() {
         await runAutoMigrations();
       } catch (mErr) {
         console.error('[PostgreSQL DB Error] Error executing auto-migrations:', mErr);
-    }
+      }
+
+      // Restore persisted snapshot from disk (Issue #79: Prevents data loss on container restarts)
+      try {
+        const { restorePersistedState } = require('../db/persistentMemoryStore');
+        await restorePersistedState(pool);
+      } catch (rErr) {
+        console.error('[PostgreSQL DB Error] Error restoring persisted state:', rErr.message);
+      }
     return pool;
   })();
 
@@ -125,7 +133,17 @@ module.exports = {
     if (!pool) {
       await initDb();
     }
-    return pool.query(text, params);
+    const res = await pool.query(text, params);
+    if (isMemoryMode) {
+      const upper = typeof text === 'string' ? text.trim().toUpperCase() : '';
+      if (upper.startsWith('INSERT') || upper.startsWith('UPDATE') || upper.startsWith('DELETE')) {
+        try {
+          const { triggerDebouncedSave } = require('../db/persistentMemoryStore');
+          triggerDebouncedSave(pool);
+        } catch (sErr) {}
+      }
+    }
+    return res;
   },
   getPool: () => pool,
   activeEnv,
